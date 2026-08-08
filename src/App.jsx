@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Calendar, Plus, X, MapPin, Users, AlertTriangle, ChevronLeft, ChevronRight, Sparkles, PartyPopper, Check, Pencil, Trash2 } from 'lucide-react';
+import { Calendar, Plus, X, MapPin, Users, AlertTriangle, ChevronLeft, ChevronRight, Sparkles, PartyPopper, Check, Pencil, Trash2, LayoutGrid, CalendarDays } from 'lucide-react';
 import { subscribeBookings, addBooking, updateBooking, deleteBookingRemote } from './firebase.js';
 
 // ---------- Constants ----------
@@ -72,6 +72,7 @@ export default function WeddingCalendarApp() {
   const [pendingSubmission, setPendingSubmission] = useState(null);
   const [filterFn, setFilterFn] = useState('all');
   const [saving, setSaving] = useState(false);
+  const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'overview'
 
   // Form state — shared name, plus a list of "function rows" (each its own function/venue/dates)
   // so one person can book several functions across different dates in a single submission.
@@ -152,6 +153,29 @@ export default function WeddingCalendarApp() {
     });
     return set;
   }, [bookingsByDate]);
+
+  // Month-by-month counts for the year overview — always computed from ALL bookings,
+  // ignoring the calendar's function-type filter, so the overview stays a stable summary.
+  const monthStats = useMemo(() => {
+    const perDate = {};
+    for (const b of bookings) {
+      for (const iso of dateRangeArray(b.startDate, b.endDate)) {
+        if (!perDate[iso]) perDate[iso] = [];
+        perDate[iso].push(b);
+      }
+    }
+    const stats = {}; // key "YYYY-MM" -> { bookingIds: Set, clashDays: number }
+    Object.entries(perDate).forEach(([iso, arr]) => {
+      const ym = iso.slice(0, 7);
+      if (!stats[ym]) stats[ym] = { bookingIds: new Set(), clashDays: 0 };
+      arr.forEach(b => stats[ym].bookingIds.add(b.id));
+      const uniqueNames = new Set(arr.map(b => b.name.trim().toLowerCase()));
+      if (uniqueNames.size > 1) stats[ym].clashDays += 1;
+    });
+    return stats;
+  }, [bookings]);
+
+  const overviewYears = [today.getFullYear(), today.getFullYear() + 1, today.getFullYear() + 2];
 
   function openFormForDate(iso) {
     setEditingId(null);
@@ -304,6 +328,12 @@ export default function WeddingCalendarApp() {
     setViewYear(y);
   }
 
+  function jumpToMonth(year, monthIdx) {
+    setViewYear(year);
+    setViewMonth(monthIdx);
+    setViewMode('calendar');
+  }
+
   const totalBookings = bookings.length;
   const totalPeople = new Set(bookings.map(b => b.name.trim().toLowerCase())).size;
   const totalConflicts = conflictDates.size;
@@ -348,6 +378,26 @@ export default function WeddingCalendarApp() {
       )}
 
       <main style={styles.main}>
+        {/* View toggle */}
+        <div style={styles.viewToggleRow}>
+          <button
+            className="sc-btn"
+            style={{ ...styles.viewToggleBtn, ...(viewMode === 'calendar' ? styles.viewToggleBtnActive : {}) }}
+            onClick={() => setViewMode('calendar')}
+          >
+            <CalendarDays size={14} /> Calendar
+          </button>
+          <button
+            className="sc-btn"
+            style={{ ...styles.viewToggleBtn, ...(viewMode === 'overview' ? styles.viewToggleBtnActive : {}) }}
+            onClick={() => setViewMode('overview')}
+          >
+            <LayoutGrid size={14} /> Year overview
+          </button>
+        </div>
+
+        {viewMode === 'calendar' && (
+        <>
         {/* Controls */}
         <div style={styles.controlsRow}>
           <div style={styles.monthNav}>
@@ -440,6 +490,50 @@ export default function WeddingCalendarApp() {
                 );
               })}
             </div>
+          </div>
+        )}
+        </>
+        )}
+
+        {viewMode === 'overview' && (
+          <div style={styles.overviewWrap}>
+            <p style={styles.overviewHint}>Tap any month to jump straight into it. Numbers show how many bookings touch that month.</p>
+            {overviewYears.map(year => (
+              <div key={year} style={styles.overviewYearCard}>
+                <h3 style={styles.overviewYearTitle}>{year}</h3>
+                <div style={styles.overviewMonthGrid}>
+                  {MONTH_NAMES.map((mName, mIdx) => {
+                    const ym = `${year}-${String(mIdx + 1).padStart(2, '0')}`;
+                    const stat = monthStats[ym];
+                    const count = stat ? stat.bookingIds.size : 0;
+                    const clashDays = stat ? stat.clashDays : 0;
+                    const isCurrentMonth = year === today.getFullYear() && mIdx === today.getMonth();
+                    return (
+                      <button
+                        key={mIdx}
+                        type="button"
+                        className="sc-btn"
+                        style={{
+                          ...styles.overviewMonthTile,
+                          opacity: count === 0 ? 0.55 : 1,
+                          border: isCurrentMonth ? '2px solid #B8590F' : clashDays > 0 ? '1px solid #E8A79E' : '1px solid #EFE7D6',
+                          background: clashDays > 0 ? '#FDECEA' : '#fff',
+                        }}
+                        onClick={() => jumpToMonth(year, mIdx)}
+                      >
+                        <span style={styles.overviewMonthName}>{mName.slice(0, 3)}</span>
+                        <span style={styles.overviewMonthCount}>{count}</span>
+                        {clashDays > 0 && (
+                          <span style={styles.overviewClashRow}>
+                            <AlertTriangle size={10} color="#C0392B" /> {clashDays}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
@@ -701,6 +795,18 @@ const styles = {
     display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center',
   },
   main: { maxWidth: 900, margin: '0 auto', padding: '20px 20px 0' },
+  viewToggleRow: { display: 'flex', gap: 8, marginBottom: 16 },
+  viewToggleBtn: { display: 'flex', alignItems: 'center', gap: 6, background: '#fff', color: '#5C5343', border: '1px solid #EFE7D6', borderRadius: 9, padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
+  viewToggleBtnActive: { background: '#2F2A1F', color: '#fff', borderColor: '#2F2A1F' },
+  overviewWrap: { display: 'flex', flexDirection: 'column', gap: 22 },
+  overviewHint: { fontSize: 12.5, color: '#8A8069', margin: '0 0 4px' },
+  overviewYearCard: { background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 16px rgba(47,42,31,0.06)', border: '1px solid #F0E9D8' },
+  overviewYearTitle: { fontFamily: "'Georgia', serif", fontSize: 18, margin: '0 0 12px' },
+  overviewMonthGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 },
+  overviewMonthTile: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, borderRadius: 10, padding: '12px 6px', cursor: 'pointer', fontFamily: 'inherit' },
+  overviewMonthName: { fontSize: 11, fontWeight: 700, color: '#8A8069', textTransform: 'uppercase', letterSpacing: 0.4 },
+  overviewMonthCount: { fontSize: 20, fontWeight: 700, color: '#2F2A1F' },
+  overviewClashRow: { display: 'flex', alignItems: 'center', gap: 3, fontSize: 10, fontWeight: 700, color: '#C0392B', marginTop: 2 },
   controlsRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 },
   monthNav: { display: 'flex', alignItems: 'center', gap: 8 },
   iconBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
