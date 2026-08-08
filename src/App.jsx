@@ -10,7 +10,7 @@ const FUNCTION_TYPES = [
   { id: 'sangeet', label: 'Sangeet', color: '#8B3A9E', bg: '#F3E5F7' },
   { id: 'wedding', label: 'Wedding', color: '#C0392B', bg: '#FBE4E1' },
   { id: 'reception', label: 'Reception', color: '#1F5C8B', bg: '#E3EEF6' },
-  { id: 'engagement', label: 'Engagement', color: '#B8590F', bg: '#FBE9DC' },
+  { id: 'engagement', label: 'Engagement', color: '#A85423', bg: '#FBE9DC' },
   { id: 'other', label: 'Other Function', color: '#5C5C5C', bg: '#ECECEC' },
 ];
 
@@ -335,7 +335,6 @@ export default function WeddingCalendarApp() {
   }
 
   const totalBookings = bookings.length;
-  const totalPeople = new Set(bookings.map(b => b.name.trim().toLowerCase())).size;
   const totalConflicts = conflictDates.size;
 
   return (
@@ -343,32 +342,41 @@ export default function WeddingCalendarApp() {
       <style>{`
         @keyframes floatIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes popIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
-        @keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
+        @keyframes heroIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes glowDrift { 0%, 100% { transform: translate(0,0) scale(1); } 50% { transform: translate(2%, -3%) scale(1.05); } }
         .sc-cell:hover { background: #FCF6E8 !important; cursor: pointer; }
         .sc-chip:hover { filter: brightness(0.95); }
-        .sc-btn { transition: transform 0.12s ease, box-shadow 0.12s ease; }
+        .sc-btn { transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease; }
         .sc-btn:hover { transform: translateY(-1px); }
         .sc-btn:active { transform: translateY(0); }
         input, select { font-family: inherit; }
         ::selection { background: #F4D793; }
+        .sc-hero-title { animation: heroIn 0.6s cubic-bezier(0.16,1,0.3,1) both; }
+        .sc-hero-stats { animation: heroIn 0.6s cubic-bezier(0.16,1,0.3,1) 0.1s both; }
+        .sc-glow { animation: glowDrift 14s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .sc-hero-title, .sc-hero-stats, .sc-glow { animation: none; }
+        }
       `}</style>
 
-      {/* Header */}
-      <header style={styles.header}>
-        <div style={styles.headerInner}>
-          <div style={styles.headerTitleRow}>
-            <PartyPopper size={26} color="#B8590F" strokeWidth={2} />
-            <h1 style={styles.h1}>The Shaadi Season Board</h1>
+      {/* Hero */}
+      <header style={styles.hero}>
+        <div className="sc-glow" style={styles.heroGlow} aria-hidden="true" />
+        <div style={styles.heroInner}>
+          <div className="sc-hero-title" style={styles.heroTitleWrap}>
+            <div style={styles.heroEyebrow}>
+              <PartyPopper size={15} color="#E8B978" strokeWidth={2.2} />
+              <span>Wedding season, sorted</span>
+            </div>
+            <h1 style={styles.h1}>The Shaadi<br />Season Board</h1>
           </div>
-          <p style={styles.headerSub}>
-            One calendar, {totalPeople > 0 ? `${totalPeople} ${totalPeople === 1 ? 'family' : 'families'}` : 'your whole group'}, zero double-booked halls (we hope).
-          </p>
-        </div>
-        <div style={styles.statRow}>
-          <Stat label="dates booked" value={totalBookings} />
-          <Stat label="clashing days" value={totalConflicts} warn={totalConflicts > 0} />
+          <div className="sc-hero-stats" style={styles.statRow}>
+            <Stat label="dates booked" value={totalBookings} />
+            <Stat label="clashing days" value={totalConflicts} warn={totalConflicts > 0} />
+          </div>
         </div>
       </header>
+
 
       {!storageOk && (
         <div style={styles.storageWarnBanner}>
@@ -421,7 +429,7 @@ export default function WeddingCalendarApp() {
         <div style={styles.legendRow}>
           <button
             className="sc-btn"
-            style={{ ...styles.legendChip, background: filterFn === 'all' ? '#2F2A1F' : '#fff', color: filterFn === 'all' ? '#fff' : '#2F2A1F', borderColor: '#2F2A1F' }}
+            style={{ ...styles.legendChip, background: filterFn === 'all' ? '#231F1A' : '#fff', color: filterFn === 'all' ? '#fff' : '#231F1A', borderColor: '#231F1A' }}
             onClick={() => setFilterFn('all')}
           >
             All functions
@@ -465,12 +473,12 @@ export default function WeddingCalendarApp() {
                     style={{
                       ...styles.dayCell,
                       background: isConflict ? '#FDECEA' : '#fff',
-                      border: isToday ? '2px solid #B8590F' : isConflict ? '1px solid #E8A79E' : '1px solid #EFE7D6',
+                      border: isToday ? '2px solid #A85423' : isConflict ? '1px solid #E8A79E' : '1px solid #EFE7D6',
                     }}
                     onClick={() => setDayModalDate(iso)}
                   >
                     <div style={styles.dayCellTop}>
-                      <span style={{ ...styles.dayNum, color: isToday ? '#B8590F' : '#2F2A1F' }}>{day}</span>
+                      <span style={{ ...styles.dayNum, color: isToday ? '#A85423' : '#231F1A' }}>{day}</span>
                       {isConflict && <AlertTriangle size={13} color="#C0392B" />}
                     </div>
                     <div style={styles.chipsWrap}>
@@ -516,7 +524,7 @@ export default function WeddingCalendarApp() {
                         style={{
                           ...styles.overviewMonthTile,
                           opacity: count === 0 ? 0.55 : 1,
-                          border: isCurrentMonth ? '2px solid #B8590F' : clashDays > 0 ? '1px solid #E8A79E' : '1px solid #EFE7D6',
+                          border: isCurrentMonth ? '2px solid #A85423' : clashDays > 0 ? '1px solid #E8A79E' : '1px solid #EFE7D6',
                           background: clashDays > 0 ? '#FDECEA' : '#fff',
                         }}
                         onClick={() => jumpToMonth(year, mIdx)}
@@ -540,7 +548,7 @@ export default function WeddingCalendarApp() {
         {/* All bookings list */}
         <section style={styles.listSection}>
           <h2 style={styles.listHeading}>
-            <Users size={18} color="#B8590F" /> Everyone's dates
+            <Users size={18} color="#A85423" /> Everyone's dates
           </h2>
           {bookings.length === 0 ? (
             <div style={styles.emptyState}>
@@ -632,7 +640,7 @@ export default function WeddingCalendarApp() {
         <Modal onClose={() => setShowForm(false)}>
           <div style={styles.modalHeaderRow}>
             <h3 style={styles.modalTitle}>
-              <Sparkles size={17} color="#B8590F" style={{ marginRight: 6, verticalAlign: -3 }} />
+              <Sparkles size={17} color="#A85423" style={{ marginRight: 6, verticalAlign: -3 }} />
               {editingId ? 'Edit this booking' : 'Book your date(s)'}
             </h3>
             <button style={styles.modalClose} onClick={() => setShowForm(false)}><X size={18} /></button>
@@ -727,7 +735,7 @@ export default function WeddingCalendarApp() {
 
       {/* Toast */}
       {toast && (
-        <div style={{ ...styles.toast, background: toast.kind === 'success' ? '#2F6B4F' : '#B8590F' }}>
+        <div style={{ ...styles.toast, background: toast.kind === 'success' ? '#2F6B4F' : '#A85423' }}>
           {toast.msg}
         </div>
       )}
@@ -742,7 +750,7 @@ export default function WeddingCalendarApp() {
 function Stat({ label, value, warn }) {
   return (
     <div style={styles.statBox}>
-      <div style={{ ...styles.statValue, color: warn && value > 0 ? '#C0392B' : '#2F2A1F' }}>{value}</div>
+      <div style={{ ...styles.statValue, color: warn && value > 0 ? '#F08A6C' : '#FBF7EE' }}>{value}</div>
       <div style={styles.statLabel}>{label}</div>
     </div>
   );
@@ -772,88 +780,124 @@ function Modal({ children, onClose }) {
 const styles = {
   page: {
     minHeight: '100vh',
-    background: '#FBF7EE',
-    fontFamily: "'Poppins', 'Segoe UI', system-ui, sans-serif",
-    color: '#2F2A1F',
+    background: '#FAF6EE',
+    fontFamily: "'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif",
+    color: '#231F1A',
     paddingBottom: 40,
   },
-  header: {
-    background: 'linear-gradient(135deg, #2F2A1F 0%, #4A3F2A 100%)',
+  hero: {
+    position: 'relative',
+    overflow: 'hidden',
+    background: 'radial-gradient(120% 140% at 15% -10%, #2E2013 0%, #17130E 55%, #0F0D0A 100%)',
     color: '#FBF7EE',
-    padding: '28px 20px 20px',
+    padding: 'clamp(48px, 8vw, 84px) 24px clamp(40px, 6vw, 64px)',
   },
-  headerInner: { maxWidth: 900, margin: '0 auto' },
-  headerTitleRow: { display: 'flex', alignItems: 'center', gap: 10 },
-  h1: { fontFamily: "'Georgia', serif", fontSize: 26, margin: 0, letterSpacing: 0.2 },
-  headerSub: { margin: '6px 0 0', fontSize: 13.5, opacity: 0.75 },
-  statRow: { maxWidth: 900, margin: '18px auto 0', display: 'flex', gap: 10 },
-  statBox: { background: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: '10px 16px', flex: 1, textAlign: 'center' },
-  statValue: { fontSize: 22, fontWeight: 700, color: '#FBF7EE' },
-  statLabel: { fontSize: 11, opacity: 0.7, marginTop: 2, textTransform: 'uppercase', letterSpacing: 0.5 },
+  heroGlow: {
+    position: 'absolute',
+    inset: '-20%',
+    zIndex: 0,
+    pointerEvents: 'none',
+    backgroundImage: [
+      'radial-gradient(340px 340px at 12% 20%, rgba(47,107,79,0.35), transparent 70%)',
+      'radial-gradient(300px 300px at 32% 75%, rgba(184,134,11,0.30), transparent 70%)',
+      'radial-gradient(360px 360px at 62% 15%, rgba(139,58,158,0.28), transparent 70%)',
+      'radial-gradient(320px 320px at 80% 60%, rgba(192,57,43,0.28), transparent 70%)',
+      'radial-gradient(300px 300px at 95% 20%, rgba(31,92,139,0.26), transparent 70%)',
+    ].join(', '),
+    filter: 'blur(10px)',
+  },
+  heroInner: { position: 'relative', zIndex: 1, maxWidth: 900, margin: '0 auto' },
+  heroTitleWrap: { display: 'flex', flexDirection: 'column', gap: 14 },
+  heroEyebrow: {
+    display: 'inline-flex', alignItems: 'center', gap: 7, alignSelf: 'flex-start',
+    background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)',
+    borderRadius: 999, padding: '6px 14px 6px 10px', fontSize: 12, fontWeight: 600,
+    letterSpacing: 0.3, color: '#F0DCB8',
+  },
+  h1: {
+    fontFamily: "'Fraunces', Georgia, serif",
+    fontWeight: 600,
+    fontSize: 'clamp(34px, 6vw, 54px)',
+    lineHeight: 1.05,
+    letterSpacing: '-0.01em',
+    margin: 0,
+    background: 'linear-gradient(180deg, #FFFDF8 0%, #EDE0C6 100%)',
+    WebkitBackgroundClip: 'text',
+    backgroundClip: 'text',
+    color: 'transparent',
+  },
+  statRow: { maxWidth: 900, margin: '32px auto 0', display: 'flex', gap: 12, position: 'relative', zIndex: 1 },
+  statBox: {
+    background: 'rgba(255,255,255,0.06)', backdropFilter: 'blur(10px)',
+    border: '1px solid rgba(255,255,255,0.12)', borderRadius: 16,
+    padding: '16px 20px', flex: 1, textAlign: 'left',
+  },
+  statValue: { fontSize: 30, fontWeight: 700, fontFamily: "'Fraunces', Georgia, serif", lineHeight: 1 },
+  statLabel: { fontSize: 11.5, opacity: 0.65, marginTop: 6, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: 500 },
   storageWarnBanner: {
     background: '#FDECEA', color: '#C0392B', fontSize: 13, padding: '8px 20px',
     display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center',
   },
-  main: { maxWidth: 900, margin: '0 auto', padding: '20px 20px 0' },
-  viewToggleRow: { display: 'flex', gap: 8, marginBottom: 16 },
-  viewToggleBtn: { display: 'flex', alignItems: 'center', gap: 6, background: '#fff', color: '#5C5343', border: '1px solid #EFE7D6', borderRadius: 9, padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
-  viewToggleBtnActive: { background: '#2F2A1F', color: '#fff', borderColor: '#2F2A1F' },
-  overviewWrap: { display: 'flex', flexDirection: 'column', gap: 22 },
+  main: { maxWidth: 900, margin: '0 auto', padding: '28px 20px 0' },
+  viewToggleRow: { display: 'inline-flex', gap: 3, marginBottom: 20, background: '#F1EADA', padding: 4, borderRadius: 12, border: '1px solid #EFE7D6' },
+  viewToggleBtn: { display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', color: '#7A6F58', border: 'none', borderRadius: 9, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
+  viewToggleBtnActive: { background: '#231F1A', color: '#fff', boxShadow: '0 2px 6px rgba(35,31,26,0.2)' },
+  overviewWrap: { display: 'flex', flexDirection: 'column', gap: 24 },
   overviewHint: { fontSize: 12.5, color: '#8A8069', margin: '0 0 4px' },
-  overviewYearCard: { background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 16px rgba(47,42,31,0.06)', border: '1px solid #F0E9D8' },
-  overviewYearTitle: { fontFamily: "'Georgia', serif", fontSize: 18, margin: '0 0 12px' },
-  overviewMonthGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 },
-  overviewMonthTile: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, borderRadius: 10, padding: '12px 6px', cursor: 'pointer', fontFamily: 'inherit' },
+  overviewYearCard: { background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 8px 30px rgba(35,31,26,0.06)', border: '1px solid #F0E9D8' },
+  overviewYearTitle: { fontFamily: "'Fraunces', Georgia, serif", fontWeight: 600, fontSize: 20, margin: '0 0 14px', letterSpacing: '-0.01em' },
+  overviewMonthGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 9 },
+  overviewMonthTile: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, borderRadius: 12, padding: '13px 6px', cursor: 'pointer', fontFamily: 'inherit' },
   overviewMonthName: { fontSize: 11, fontWeight: 700, color: '#8A8069', textTransform: 'uppercase', letterSpacing: 0.4 },
-  overviewMonthCount: { fontSize: 20, fontWeight: 700, color: '#2F2A1F' },
+  overviewMonthCount: { fontSize: 21, fontWeight: 700, color: '#231F1A', fontFamily: "'Fraunces', Georgia, serif" },
   overviewClashRow: { display: 'flex', alignItems: 'center', gap: 3, fontSize: 10, fontWeight: 700, color: '#C0392B', marginTop: 2 },
-  controlsRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 },
+  controlsRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 },
   monthNav: { display: 'flex', alignItems: 'center', gap: 8 },
-  iconBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
-  monthLabel: { fontSize: 17, fontWeight: 700, minWidth: 150, textAlign: 'center', fontFamily: "'Georgia', serif" },
-  todayBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 8, padding: '7px 12px', fontSize: 12.5, cursor: 'pointer', color: '#5C5343' },
-  primaryBtn: { display: 'flex', alignItems: 'center', gap: 6, background: '#B8590F', color: '#fff', border: 'none', borderRadius: 9, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 8px rgba(184,89,15,0.25)' },
-  secondaryBtn: { background: '#fff', color: '#5C5343', border: '1px solid #DDD3BC', borderRadius: 9, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
-  legendRow: { display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 18 },
-  legendChip: { border: '1.5px solid', borderRadius: 20, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' },
+  iconBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 10, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
+  monthLabel: { fontSize: 19, fontWeight: 600, minWidth: 160, textAlign: 'center', fontFamily: "'Fraunces', Georgia, serif", letterSpacing: '-0.01em' },
+  todayBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 10, padding: '8px 14px', fontSize: 12.5, cursor: 'pointer', color: '#5C5343', fontWeight: 500 },
+  primaryBtn: { display: 'flex', alignItems: 'center', gap: 6, background: 'linear-gradient(180deg, #C46A2E 0%, #A85423 100%)', color: '#fff', border: 'none', borderRadius: 999, padding: '11px 20px', fontSize: 14, fontWeight: 600, cursor: 'pointer', boxShadow: '0 4px 14px rgba(168,84,35,0.32)' },
+  secondaryBtn: { background: '#fff', color: '#5C5343', border: '1px solid #DDD3BC', borderRadius: 999, padding: '11px 20px', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
+  legendRow: { display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 22 },
+  legendChip: { border: '1.5px solid', borderRadius: 999, padding: '6px 13px', fontSize: 12, fontWeight: 600, cursor: 'pointer' },
   loadingBox: { textAlign: 'center', padding: 60, color: '#8A8069', fontSize: 14 },
-  calendarCard: { background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 2px 16px rgba(47,42,31,0.06)', border: '1px solid #F0E9D8' },
+  calendarCard: { background: '#fff', borderRadius: 20, padding: 16, boxShadow: '0 8px 30px rgba(35,31,26,0.06)', border: '1px solid #F0E9D8' },
   weekHeaderRow: { display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', marginBottom: 6 },
   weekHeaderCell: { textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#B0A588', textTransform: 'uppercase', letterSpacing: 0.5, padding: '4px 0' },
   gridWrap: { display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 5 },
   emptyCell: { minHeight: 76 },
-  dayCell: { minHeight: 76, borderRadius: 9, padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3, transition: 'background 0.12s ease' },
+  dayCell: { minHeight: 76, borderRadius: 11, padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3, transition: 'background 0.12s ease' },
   dayCellTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
   dayNum: { fontSize: 12.5, fontWeight: 700 },
   chipsWrap: { display: 'flex', flexDirection: 'column', gap: 2 },
-  chip: { fontSize: 9.5, fontWeight: 600, borderRadius: 4, padding: '2px 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  chip: { fontSize: 9.5, fontWeight: 600, borderRadius: 5, padding: '2px 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   moreChip: { fontSize: 9, color: '#8A8069', fontWeight: 600, paddingLeft: 4 },
-  listSection: { marginTop: 30 },
-  listHeading: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 17, fontFamily: "'Georgia', serif", marginBottom: 12 },
-  emptyState: { background: '#fff', border: '1px dashed #DDD3BC', borderRadius: 12, padding: 30, textAlign: 'center', color: '#8A8069', fontSize: 13.5 },
+  listSection: { marginTop: 34 },
+  listHeading: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 19, fontWeight: 600, fontFamily: "'Fraunces', Georgia, serif", marginBottom: 14, letterSpacing: '-0.01em' },
+  emptyState: { background: '#fff', border: '1px dashed #DDD3BC', borderRadius: 16, padding: 34, textAlign: 'center', color: '#8A8069', fontSize: 13.5 },
   bookingList: { display: 'flex', flexDirection: 'column', gap: 8 },
-  bookingRow: { background: '#fff', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 1px 4px rgba(47,42,31,0.05)' },
+  bookingRow: { background: '#fff', borderRadius: 14, padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 2px 10px rgba(35,31,26,0.04)', border: '1px solid #F5F0E4' },
   bookingRowMain: { display: 'flex', flexDirection: 'column', gap: 4 },
   bookingRowTitle: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   bookingRowMeta: { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12.5, color: '#8A8069' },
-  fnBadge: { fontSize: 10.5, fontWeight: 700, borderRadius: 5, padding: '2px 7px' },
-  clashBadge: { fontSize: 10, fontWeight: 700, color: '#C0392B', background: '#FDECEA', borderRadius: 5, padding: '2px 7px', display: 'flex', alignItems: 'center', gap: 3 },
-  deleteBtn: { background: 'transparent', border: 'none', color: '#B0A588', cursor: 'pointer', padding: 6, borderRadius: 6 },
-  iconActionBtn: { background: 'transparent', border: 'none', color: '#8A8069', cursor: 'pointer', padding: 6, borderRadius: 6 },
-  formRowCard: { border: '1px solid #EFE7D6', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 12, background: '#FCFAF3' },
+  fnBadge: { fontSize: 10.5, fontWeight: 700, borderRadius: 999, padding: '2px 9px' },
+  clashBadge: { fontSize: 10, fontWeight: 700, color: '#C0392B', background: '#FDECEA', borderRadius: 999, padding: '2px 9px', display: 'flex', alignItems: 'center', gap: 3 },
+  deleteBtn: { background: 'transparent', border: 'none', color: '#B0A588', cursor: 'pointer', padding: 6, borderRadius: 8 },
+  iconActionBtn: { background: 'transparent', border: 'none', color: '#8A8069', cursor: 'pointer', padding: 6, borderRadius: 8 },
+  formRowCard: { border: '1px solid #EFE7D6', borderRadius: 14, padding: 14, display: 'flex', flexDirection: 'column', gap: 12, background: '#FCFAF3' },
   formRowHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
-  formRowLabel: { fontSize: 12, fontWeight: 700, color: '#B8590F', textTransform: 'uppercase', letterSpacing: 0.4 },
+  formRowLabel: { fontSize: 12, fontWeight: 700, color: '#A85423', textTransform: 'uppercase', letterSpacing: 0.4 },
   rowRemoveBtn: { background: 'transparent', border: 'none', color: '#C0392B', cursor: 'pointer', padding: 4, borderRadius: 6, display: 'flex', alignItems: 'center' },
-  addRowBtn: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#fff', color: '#B8590F', border: '1.5px dashed #DDD3BC', borderRadius: 9, padding: '9px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
-  modalOverlay: { position: 'fixed', inset: 0, background: 'rgba(47,42,31,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16, animation: 'floatIn 0.15s ease' },
-  modalCard: { background: '#FBF7EE', borderRadius: 16, padding: 22, maxWidth: 440, width: '100%', maxHeight: '85vh', overflowY: 'auto', animation: 'popIn 0.18s ease', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' },
-  modalHeaderRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-  modalTitle: { fontFamily: "'Georgia', serif", fontSize: 18, margin: 0 },
+  addRowBtn: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#fff', color: '#A85423', border: '1.5px dashed #DDD3BC', borderRadius: 12, padding: '10px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
+  modalOverlay: { position: 'fixed', inset: 0, background: 'rgba(23,19,14,0.55)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16, animation: 'floatIn 0.15s ease' },
+  modalCard: { background: '#FBF7EE', borderRadius: 22, padding: 24, maxWidth: 440, width: '100%', maxHeight: '85vh', overflowY: 'auto', animation: 'popIn 0.18s ease', boxShadow: '0 20px 60px rgba(0,0,0,0.28)' },
+  modalHeaderRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  modalTitle: { fontFamily: "'Fraunces', Georgia, serif", fontWeight: 600, fontSize: 20, margin: 0, letterSpacing: '-0.01em' },
   modalClose: { background: 'transparent', border: 'none', cursor: 'pointer', color: '#8A8069' },
   mutedText: { fontSize: 13.5, color: '#5C5343', lineHeight: 1.5 },
   hintText: { fontSize: 12, color: '#8A8069', margin: 0 },
-  input: { border: '1px solid #DDD3BC', borderRadius: 8, padding: '9px 11px', fontSize: 14, background: '#fff', color: '#2F2A1F', outline: 'none' },
-  formError: { display: 'flex', alignItems: 'center', gap: 6, color: '#C0392B', fontSize: 12.5, background: '#FDECEA', borderRadius: 8, padding: '8px 10px' },
-  toast: { position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', color: '#fff', padding: '11px 20px', borderRadius: 10, fontSize: 13.5, fontWeight: 600, boxShadow: '0 6px 20px rgba(0,0,0,0.2)', zIndex: 1100, maxWidth: '90%', textAlign: 'center' },
-  footer: { textAlign: 'center', fontSize: 12, color: '#B0A588', marginTop: 30 },
+  input: { border: '1px solid #DDD3BC', borderRadius: 10, padding: '10px 12px', fontSize: 14, background: '#fff', color: '#231F1A', outline: 'none' },
+  formError: { display: 'flex', alignItems: 'center', gap: 6, color: '#C0392B', fontSize: 12.5, background: '#FDECEA', borderRadius: 10, padding: '9px 11px' },
+  toast: { position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', color: '#fff', padding: '12px 22px', borderRadius: 999, fontSize: 13.5, fontWeight: 600, boxShadow: '0 10px 30px rgba(0,0,0,0.25)', zIndex: 1100, maxWidth: '90%', textAlign: 'center' },
+  footer: { textAlign: 'center', fontSize: 12, color: '#B0A588', marginTop: 34 },
 };
