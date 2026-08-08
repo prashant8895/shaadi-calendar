@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Calendar, Plus, X, MapPin, Users, AlertTriangle, ChevronLeft, ChevronRight, Sparkles, PartyPopper, Check } from 'lucide-react';
-import { subscribeBookings, addBooking, deleteBookingRemote } from './firebase.js';
+import { Calendar, Plus, X, MapPin, Users, AlertTriangle, ChevronLeft, ChevronRight, Sparkles, PartyPopper, Check, Pencil, Trash2 } from 'lucide-react';
+import { subscribeBookings, addBooking, updateBooking, deleteBookingRemote } from './firebase.js';
 
 // ---------- Constants ----------
 
@@ -73,13 +73,34 @@ export default function WeddingCalendarApp() {
   const [filterFn, setFilterFn] = useState('all');
   const [saving, setSaving] = useState(false);
 
-  // Form state
+  // Form state — shared name, plus a list of "function rows" (each its own function/venue/dates)
+  // so one person can book several functions across different dates in a single submission.
   const [formName, setFormName] = useState('');
-  const [formFn, setFormFn] = useState('wedding');
-  const [formVenue, setFormVenue] = useState('');
-  const [formStart, setFormStart] = useState('');
-  const [formEnd, setFormEnd] = useState('');
+  const [formRows, setFormRows] = useState([]);
   const [formError, setFormError] = useState('');
+  const [editingId, setEditingId] = useState(null); // booking id being edited, or null when adding new
+
+  function makeEmptyRow(startISO) {
+    return {
+      rowId: uid(),
+      functionType: 'wedding',
+      venue: '',
+      startDate: startISO || '',
+      endDate: startISO || '',
+    };
+  }
+
+  function updateRow(rowId, patch) {
+    setFormRows(rows => rows.map(r => (r.rowId === rowId ? { ...r, ...patch } : r)));
+  }
+
+  function addRow() {
+    setFormRows(rows => [...rows, makeEmptyRow('')]);
+  }
+
+  function removeRow(rowId) {
+    setFormRows(rows => rows.filter(r => r.rowId !== rowId));
+  }
 
   useEffect(() => {
     const unsubscribe = subscribeBookings(result => {
@@ -133,11 +154,23 @@ export default function WeddingCalendarApp() {
   }, [bookingsByDate]);
 
   function openFormForDate(iso) {
+    setEditingId(null);
     setFormName('');
-    setFormFn('wedding');
-    setFormVenue('');
-    setFormStart(iso || '');
-    setFormEnd(iso || '');
+    setFormRows([makeEmptyRow(iso)]);
+    setFormError('');
+    setShowForm(true);
+  }
+
+  function openEditForm(booking) {
+    setEditingId(booking.id);
+    setFormName(booking.name);
+    setFormRows([{
+      rowId: uid(),
+      functionType: booking.functionType,
+      venue: booking.venue,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+    }]);
     setFormError('');
     setShowForm(true);
   }
@@ -155,17 +188,32 @@ export default function WeddingCalendarApp() {
     return clashes;
   }
 
-  async function commitBooking(newBooking) {
+  async function commitNewBookings(bookingsToCreate) {
     setSaving(true);
     try {
-      // newBooking.id was locally generated for optimistic UI / conflict checks;
-      // Firebase assigns its own key on push, so we drop our temp id before writing.
-      const { id, ...bookingData } = newBooking;
-      await addBooking(bookingData);
+      for (const b of bookingsToCreate) {
+        const { id, rowId, ...bookingData } = b;
+        await addBooking(bookingData);
+      }
       setSaving(false);
       return true;
     } catch (e) {
-      console.error('Failed to save booking:', e);
+      console.error('Failed to save booking(s):', e);
+      setSaving(false);
+      setStorageOk(false);
+      return false;
+    }
+  }
+
+  async function commitEditedBooking(id, booking) {
+    setSaving(true);
+    try {
+      const { id: _drop, rowId, ...bookingData } = booking;
+      await updateBooking(id, bookingData);
+      setSaving(false);
+      return true;
+    } catch (e) {
+      console.error('Failed to update booking:', e);
       setSaving(false);
       setStorageOk(false);
       return false;
@@ -177,39 +225,60 @@ export default function WeddingCalendarApp() {
     setFormError('');
 
     if (!formName.trim()) { setFormError('Please enter your name.'); return; }
-    if (!formVenue.trim()) { setFormError('Please enter the city or venue.'); return; }
-    if (!formStart || !formEnd) { setFormError('Please pick both start and end dates.'); return; }
-    if (parseISO(formEnd) < parseISO(formStart)) { setFormError('End date is before start date — check your dates.'); return; }
+    if (formRows.length === 0) { setFormError('Add at least one function to book.'); return; }
 
-    const newBooking = {
+    for (const row of formRows) {
+      if (!row.venue.trim()) { setFormError('Please enter the city or venue for every function.'); return; }
+      if (!row.startDate || !row.endDate) { setFormError('Please pick both start and end dates for every function.'); return; }
+      if (parseISO(row.endDate) < parseISO(row.startDate)) { setFormError('One of your end dates is before its start date — check your dates.'); return; }
+    }
+
+    const preparedBookings = formRows.map(row => ({
       id: uid(),
       name: formName.trim(),
-      functionType: formFn,
-      venue: formVenue.trim(),
-      startDate: formStart,
-      endDate: formEnd,
+      functionType: row.functionType,
+      venue: row.venue.trim(),
+      startDate: row.startDate,
+      endDate: row.endDate,
       createdAt: new Date().toISOString(),
-    };
+    }));
 
-    const clashes = checkOverlap(formStart, formEnd, null, formName);
-    if (clashes.length > 0) {
-      setPendingSubmission(newBooking);
-      setConflictWarning(clashes);
+    // Collect overlap warnings across all rows being submitted (excluding the booking being edited, if any)
+    const allClashes = [];
+    for (const b of preparedBookings) {
+      const clashes = checkOverlap(b.startDate, b.endDate, editingId, formName);
+      for (const c of clashes) {
+        if (!allClashes.find(x => x.id === c.id)) allClashes.push(c);
+      }
+    }
+
+    if (allClashes.length > 0) {
+      setPendingSubmission(preparedBookings);
+      setConflictWarning(allClashes);
       return;
     }
 
-    finalizeBooking(newBooking);
+    finalizeBooking(preparedBookings);
   }
 
-  async function finalizeBooking(booking) {
-    const ok = await commitBooking(booking);
+  async function finalizeBooking(preparedBookings) {
+    let ok;
+    if (editingId) {
+      ok = await commitEditedBooking(editingId, preparedBookings[0]);
+    } else {
+      ok = await commitNewBookings(preparedBookings);
+    }
     setShowForm(false);
     setConflictWarning(null);
     setPendingSubmission(null);
+    setEditingId(null);
     if (ok) {
-      showToast(`Booked! ${fnMeta(booking.functionType).label} for ${booking.name} — ${fmtRangePretty(booking.startDate, booking.endDate)}`, 'success');
+      const label = preparedBookings.length > 1
+        ? `${preparedBookings.length} functions booked for ${formName.trim()}`
+        : `${editingId ? 'Updated' : 'Booked'}! ${fnMeta(preparedBookings[0].functionType).label} for ${preparedBookings[0].name} — ${fmtRangePretty(preparedBookings[0].startDate, preparedBookings[0].endDate)}`;
+      showToast(label, 'success');
     } else {
-      showToast('Saved locally, but sync failed — ask someone to refresh and re-check.', 'warn');
+      showToast('Sync failed — check your connection and try again.', 'warn');
     }
   }
 
@@ -267,7 +336,6 @@ export default function WeddingCalendarApp() {
         </div>
         <div style={styles.statRow}>
           <Stat label="dates booked" value={totalBookings} />
-          <Stat label="couples in" value={totalPeople} />
           <Stat label="clashing days" value={totalConflicts} warn={totalConflicts > 0} />
         </div>
       </header>
@@ -405,9 +473,14 @@ export default function WeddingCalendarApp() {
                           <MapPin size={13} /> {b.venue}
                         </div>
                       </div>
-                      <button style={styles.deleteBtn} onClick={() => deleteBooking(b.id)} aria-label={`Remove ${b.name}'s booking`}>
-                        <X size={15} />
-                      </button>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button style={styles.iconActionBtn} onClick={() => openEditForm(b)} aria-label={`Edit ${b.name}'s booking`}>
+                          <Pencil size={14} />
+                        </button>
+                        <button style={styles.deleteBtn} onClick={() => deleteBooking(b.id)} aria-label={`Remove ${b.name}'s booking`}>
+                          <X size={15} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -442,6 +515,9 @@ export default function WeddingCalendarApp() {
                         <MapPin size={13} /> {b.venue}
                       </div>
                     </div>
+                    <button style={styles.iconActionBtn} onClick={() => { setDayModalDate(null); openEditForm(b); }} aria-label={`Edit ${b.name}'s booking`}>
+                      <Pencil size={14} />
+                    </button>
                   </div>
                 );
               })}
@@ -461,33 +537,60 @@ export default function WeddingCalendarApp() {
       {showForm && (
         <Modal onClose={() => setShowForm(false)}>
           <div style={styles.modalHeaderRow}>
-            <h3 style={styles.modalTitle}><Sparkles size={17} color="#B8590F" style={{ marginRight: 6, verticalAlign: -3 }} />Book your date(s)</h3>
+            <h3 style={styles.modalTitle}>
+              <Sparkles size={17} color="#B8590F" style={{ marginRight: 6, verticalAlign: -3 }} />
+              {editingId ? 'Edit this booking' : 'Book your date(s)'}
+            </h3>
             <button style={styles.modalClose} onClick={() => setShowForm(false)}><X size={18} /></button>
           </div>
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Field label="Your name">
               <input style={styles.input} value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Rhea & Kabir" autoFocus />
             </Field>
-            <Field label="Function">
-              <select style={styles.input} value={formFn} onChange={e => setFormFn(e.target.value)}>
-                {FUNCTION_TYPES.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-              </select>
-            </Field>
-            <Field label="City / Venue">
-              <input style={styles.input} value={formVenue} onChange={e => setFormVenue(e.target.value)} placeholder="e.g. Udaipur — Taj Lake Palace" />
-            </Field>
-            <div style={{ display: 'flex', gap: 12 }}>
-              <Field label="Start date" style={{ flex: 1 }}>
-                <input type="date" style={styles.input} value={formStart} onChange={e => setFormStart(e.target.value)} />
-              </Field>
-              <Field label="End date" style={{ flex: 1 }}>
-                <input type="date" style={styles.input} value={formEnd} onChange={e => setFormEnd(e.target.value)} />
-              </Field>
-            </div>
+
+            {!editingId && formRows.length > 1 && (
+              <p style={styles.hintText}>Booking {formRows.length} functions together for {formName.trim() || 'this name'}.</p>
+            )}
+
+            {formRows.map((row, idx) => (
+              <div key={row.rowId} style={styles.formRowCard}>
+                {!editingId && formRows.length > 1 && (
+                  <div style={styles.formRowHeader}>
+                    <span style={styles.formRowLabel}>Function {idx + 1}</span>
+                    <button type="button" style={styles.rowRemoveBtn} onClick={() => removeRow(row.rowId)} aria-label="Remove this function">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                )}
+                <Field label="Function">
+                  <select style={styles.input} value={row.functionType} onChange={e => updateRow(row.rowId, { functionType: e.target.value })}>
+                    {FUNCTION_TYPES.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                  </select>
+                </Field>
+                <Field label="City / Venue">
+                  <input style={styles.input} value={row.venue} onChange={e => updateRow(row.rowId, { venue: e.target.value })} placeholder="e.g. Udaipur — Taj Lake Palace" />
+                </Field>
+                <div style={{ display: 'flex', gap: 12 }}>
+                  <Field label="Start date" style={{ flex: 1 }}>
+                    <input type="date" style={styles.input} value={row.startDate} onChange={e => updateRow(row.rowId, { startDate: e.target.value })} />
+                  </Field>
+                  <Field label="End date" style={{ flex: 1 }}>
+                    <input type="date" style={styles.input} value={row.endDate} onChange={e => updateRow(row.rowId, { endDate: e.target.value })} />
+                  </Field>
+                </div>
+              </div>
+            ))}
+
+            {!editingId && (
+              <button type="button" className="sc-btn" style={styles.addRowBtn} onClick={addRow}>
+                <Plus size={14} /> Add another function / date range
+              </button>
+            )}
+
             <p style={styles.hintText}>Single-day function? Just set the same start and end date.</p>
             {formError && <div style={styles.formError}><AlertTriangle size={14} /> {formError}</div>}
             <button type="submit" className="sc-btn" style={{ ...styles.primaryBtn, justifyContent: 'center', marginTop: 4 }}>
-              <Check size={16} /> Confirm booking
+              <Check size={16} /> {editingId ? 'Save changes' : 'Confirm booking'}
             </button>
           </form>
         </Modal>
@@ -500,7 +603,7 @@ export default function WeddingCalendarApp() {
             <h3 style={{ ...styles.modalTitle, color: '#C0392B' }}><AlertTriangle size={17} style={{ marginRight: 6, verticalAlign: -3 }} />Heads up — dates overlap</h3>
           </div>
           <p style={styles.mutedText}>
-            {fmtRangePretty(pendingSubmission.startDate, pendingSubmission.endDate)} already has {conflictWarning.length} other booking{conflictWarning.length > 1 ? 's' : ''}:
+            {pendingSubmission.length > 1 ? 'Some of these dates' : fmtRangePretty(pendingSubmission[0].startDate, pendingSubmission[0].endDate)} already {conflictWarning.length > 1 ? 'have' : 'has'} {conflictWarning.length} other booking{conflictWarning.length > 1 ? 's' : ''}:
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0 18px' }}>
             {conflictWarning.map(b => {
@@ -630,6 +733,12 @@ const styles = {
   fnBadge: { fontSize: 10.5, fontWeight: 700, borderRadius: 5, padding: '2px 7px' },
   clashBadge: { fontSize: 10, fontWeight: 700, color: '#C0392B', background: '#FDECEA', borderRadius: 5, padding: '2px 7px', display: 'flex', alignItems: 'center', gap: 3 },
   deleteBtn: { background: 'transparent', border: 'none', color: '#B0A588', cursor: 'pointer', padding: 6, borderRadius: 6 },
+  iconActionBtn: { background: 'transparent', border: 'none', color: '#8A8069', cursor: 'pointer', padding: 6, borderRadius: 6 },
+  formRowCard: { border: '1px solid #EFE7D6', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 12, background: '#FCFAF3' },
+  formRowHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  formRowLabel: { fontSize: 12, fontWeight: 700, color: '#B8590F', textTransform: 'uppercase', letterSpacing: 0.4 },
+  rowRemoveBtn: { background: 'transparent', border: 'none', color: '#C0392B', cursor: 'pointer', padding: 4, borderRadius: 6, display: 'flex', alignItems: 'center' },
+  addRowBtn: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#fff', color: '#B8590F', border: '1.5px dashed #DDD3BC', borderRadius: 9, padding: '9px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer' },
   modalOverlay: { position: 'fixed', inset: 0, background: 'rgba(47,42,31,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16, animation: 'floatIn 0.15s ease' },
   modalCard: { background: '#FBF7EE', borderRadius: 16, padding: 22, maxWidth: 440, width: '100%', maxHeight: '85vh', overflowY: 'auto', animation: 'popIn 0.18s ease', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' },
   modalHeaderRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
