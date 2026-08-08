@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getDatabase, ref, onValue, set as fbSet, push, remove } from 'firebase/database';
+import { getDatabase, ref, onValue, set as fbSet, update as fbUpdate, push, remove } from 'firebase/database';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -43,6 +43,11 @@ export async function addBooking(booking) {
   const newRef = push(bookingsRef);
   await fbSet(newRef, booking);
   return newRef.key;
+}
+
+export async function updateBooking(id, booking) {
+  const bookingRef = ref(db, `${BOOKINGS_PATH}/${id}`);
+  await fbUpdate(bookingRef, booking);
 }
 
 export async function deleteBookingRemote(id) {
