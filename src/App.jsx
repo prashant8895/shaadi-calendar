@@ -1,0 +1,644 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Calendar, Plus, X, MapPin, Users, AlertTriangle, ChevronLeft, ChevronRight, Sparkles, PartyPopper, Check } from 'lucide-react';
+import { subscribeBookings, addBooking, deleteBookingRemote } from './firebase.js';
+
+// ---------- Constants ----------
+
+const FUNCTION_TYPES = [
+  { id: 'mehendi', label: 'Mehendi', color: '#2F6B4F', bg: '#E7F1EA' },
+  { id: 'haldi', label: 'Haldi', color: '#B8860B', bg: '#FBF2D9' },
+  { id: 'sangeet', label: 'Sangeet', color: '#8B3A9E', bg: '#F3E5F7' },
+  { id: 'wedding', label: 'Wedding', color: '#C0392B', bg: '#FBE4E1' },
+  { id: 'reception', label: 'Reception', color: '#1F5C8B', bg: '#E3EEF6' },
+  { id: 'engagement', label: 'Engagement', color: '#B8590F', bg: '#FBE9DC' },
+  { id: 'other', label: 'Other Function', color: '#5C5C5C', bg: '#ECECEC' },
+];
+
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DAY_NAMES = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+function fnMeta(id) {
+  return FUNCTION_TYPES.find(f => f.id === id) || FUNCTION_TYPES[FUNCTION_TYPES.length - 1];
+}
+
+function toISO(y, m, d) {
+  return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function parseISO(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function dateRangeArray(startISO, endISO) {
+  const out = [];
+  let cur = parseISO(startISO);
+  const end = parseISO(endISO);
+  while (cur <= end) {
+    out.push(toISO(cur.getFullYear(), cur.getMonth(), cur.getDate()));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
+}
+
+function fmtDatePretty(iso) {
+  const d = parseISO(iso);
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function fmtRangePretty(startISO, endISO) {
+  if (startISO === endISO) return fmtDatePretty(startISO);
+  return `${fmtDatePretty(startISO)} — ${fmtDatePretty(endISO)}`;
+}
+
+function uid() {
+  return 'bk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// ---------- Main App ----------
+
+export default function WeddingCalendarApp() {
+  const today = new Date();
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(today.getMonth());
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [storageOk, setStorageOk] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [dayModalDate, setDayModalDate] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [conflictWarning, setConflictWarning] = useState(null);
+  const [pendingSubmission, setPendingSubmission] = useState(null);
+  const [filterFn, setFilterFn] = useState('all');
+  const [saving, setSaving] = useState(false);
+
+  // Form state
+  const [formName, setFormName] = useState('');
+  const [formFn, setFormFn] = useState('wedding');
+  const [formVenue, setFormVenue] = useState('');
+  const [formStart, setFormStart] = useState('');
+  const [formEnd, setFormEnd] = useState('');
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = subscribeBookings(result => {
+      if (result === null) {
+        setStorageOk(false);
+        setLoading(false);
+        return;
+      }
+      setStorageOk(true);
+      setBookings(result);
+      setLoading(false);
+    });
+    return () => unsubscribe && unsubscribe();
+  }, []);
+
+  const showToast = useCallback((msg, kind = 'success') => {
+    setToast({ msg, kind });
+    setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const monthGrid = useMemo(() => {
+    const firstOfMonth = new Date(viewYear, viewMonth, 1);
+    const startWeekday = firstOfMonth.getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < startWeekday; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const bookingsByDate = useMemo(() => {
+    const map = {};
+    for (const b of bookings) {
+      if (filterFn !== 'all' && b.functionType !== filterFn) continue;
+      for (const iso of dateRangeArray(b.startDate, b.endDate)) {
+        if (!map[iso]) map[iso] = [];
+        map[iso].push(b);
+      }
+    }
+    return map;
+  }, [bookings, filterFn]);
+
+  const conflictDates = useMemo(() => {
+    const set = new Set();
+    Object.entries(bookingsByDate).forEach(([iso, arr]) => {
+      const uniqueNames = new Set(arr.map(b => b.name.trim().toLowerCase()));
+      if (uniqueNames.size > 1) set.add(iso);
+    });
+    return set;
+  }, [bookingsByDate]);
+
+  function openFormForDate(iso) {
+    setFormName('');
+    setFormFn('wedding');
+    setFormVenue('');
+    setFormStart(iso || '');
+    setFormEnd(iso || '');
+    setFormError('');
+    setShowForm(true);
+  }
+
+  function checkOverlap(startISO, endISO, excludeId, selfName) {
+    const range = new Set(dateRangeArray(startISO, endISO));
+    const clashes = [];
+    const selfKey = (selfName || '').trim().toLowerCase();
+    for (const b of bookings) {
+      if (b.id === excludeId) continue;
+      if (selfKey && b.name.trim().toLowerCase() === selfKey) continue; // don't flag own other bookings
+      const theirRange = dateRangeArray(b.startDate, b.endDate);
+      if (theirRange.some(d => range.has(d))) clashes.push(b);
+    }
+    return clashes;
+  }
+
+  async function commitBooking(newBooking) {
+    setSaving(true);
+    try {
+      // newBooking.id was locally generated for optimistic UI / conflict checks;
+      // Firebase assigns its own key on push, so we drop our temp id before writing.
+      const { id, ...bookingData } = newBooking;
+      await addBooking(bookingData);
+      setSaving(false);
+      return true;
+    } catch (e) {
+      console.error('Failed to save booking:', e);
+      setSaving(false);
+      setStorageOk(false);
+      return false;
+    }
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    setFormError('');
+
+    if (!formName.trim()) { setFormError('Please enter your name.'); return; }
+    if (!formVenue.trim()) { setFormError('Please enter the city or venue.'); return; }
+    if (!formStart || !formEnd) { setFormError('Please pick both start and end dates.'); return; }
+    if (parseISO(formEnd) < parseISO(formStart)) { setFormError('End date is before start date — check your dates.'); return; }
+
+    const newBooking = {
+      id: uid(),
+      name: formName.trim(),
+      functionType: formFn,
+      venue: formVenue.trim(),
+      startDate: formStart,
+      endDate: formEnd,
+      createdAt: new Date().toISOString(),
+    };
+
+    const clashes = checkOverlap(formStart, formEnd, null, formName);
+    if (clashes.length > 0) {
+      setPendingSubmission(newBooking);
+      setConflictWarning(clashes);
+      return;
+    }
+
+    finalizeBooking(newBooking);
+  }
+
+  async function finalizeBooking(booking) {
+    const ok = await commitBooking(booking);
+    setShowForm(false);
+    setConflictWarning(null);
+    setPendingSubmission(null);
+    if (ok) {
+      showToast(`Booked! ${fnMeta(booking.functionType).label} for ${booking.name} — ${fmtRangePretty(booking.startDate, booking.endDate)}`, 'success');
+    } else {
+      showToast('Saved locally, but sync failed — ask someone to refresh and re-check.', 'warn');
+    }
+  }
+
+  async function deleteBooking(id) {
+    setSaving(true);
+    try {
+      await deleteBookingRemote(id);
+      setSaving(false);
+      showToast('Booking removed.', 'success');
+    } catch (e) {
+      console.error('Failed to delete booking:', e);
+      setSaving(false);
+      showToast('Could not remove booking — check your connection.', 'warn');
+    }
+  }
+
+  function goMonth(delta) {
+    let m = viewMonth + delta;
+    let y = viewYear;
+    if (m < 0) { m = 11; y -= 1; }
+    if (m > 11) { m = 0; y += 1; }
+    setViewMonth(m);
+    setViewYear(y);
+  }
+
+  const totalBookings = bookings.length;
+  const totalPeople = new Set(bookings.map(b => b.name.trim().toLowerCase())).size;
+  const totalConflicts = conflictDates.size;
+
+  return (
+    <div style={styles.page}>
+      <style>{`
+        @keyframes floatIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes popIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
+        @keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
+        .sc-cell:hover { background: #FCF6E8 !important; cursor: pointer; }
+        .sc-chip:hover { filter: brightness(0.95); }
+        .sc-btn { transition: transform 0.12s ease, box-shadow 0.12s ease; }
+        .sc-btn:hover { transform: translateY(-1px); }
+        .sc-btn:active { transform: translateY(0); }
+        input, select { font-family: inherit; }
+        ::selection { background: #F4D793; }
+      `}</style>
+
+      {/* Header */}
+      <header style={styles.header}>
+        <div style={styles.headerInner}>
+          <div style={styles.headerTitleRow}>
+            <PartyPopper size={26} color="#B8590F" strokeWidth={2} />
+            <h1 style={styles.h1}>The Shaadi Season Board</h1>
+          </div>
+          <p style={styles.headerSub}>
+            One calendar, {totalPeople > 0 ? `${totalPeople} ${totalPeople === 1 ? 'family' : 'families'}` : 'your whole group'}, zero double-booked halls (we hope).
+          </p>
+        </div>
+        <div style={styles.statRow}>
+          <Stat label="dates booked" value={totalBookings} />
+          <Stat label="couples in" value={totalPeople} />
+          <Stat label="clashing days" value={totalConflicts} warn={totalConflicts > 0} />
+        </div>
+      </header>
+
+      {!storageOk && (
+        <div style={styles.storageWarnBanner}>
+          <AlertTriangle size={16} />
+          Sync to the shared board is having trouble — your latest change may only be visible to you until this resolves.
+        </div>
+      )}
+
+      <main style={styles.main}>
+        {/* Controls */}
+        <div style={styles.controlsRow}>
+          <div style={styles.monthNav}>
+            <button className="sc-btn" style={styles.iconBtn} onClick={() => goMonth(-1)} aria-label="Previous month">
+              <ChevronLeft size={18} />
+            </button>
+            <div style={styles.monthLabel}>{MONTH_NAMES[viewMonth]} {viewYear}</div>
+            <button className="sc-btn" style={styles.iconBtn} onClick={() => goMonth(1)} aria-label="Next month">
+              <ChevronRight size={18} />
+            </button>
+            <button className="sc-btn" style={styles.todayBtn} onClick={() => { setViewMonth(today.getMonth()); setViewYear(today.getFullYear()); }}>
+              Today
+            </button>
+          </div>
+          <button className="sc-btn" style={styles.primaryBtn} onClick={() => openFormForDate(null)}>
+            <Plus size={17} /> Book a date
+          </button>
+        </div>
+
+        {/* Legend / filter */}
+        <div style={styles.legendRow}>
+          <button
+            className="sc-btn"
+            style={{ ...styles.legendChip, background: filterFn === 'all' ? '#2F2A1F' : '#fff', color: filterFn === 'all' ? '#fff' : '#2F2A1F', borderColor: '#2F2A1F' }}
+            onClick={() => setFilterFn('all')}
+          >
+            All functions
+          </button>
+          {FUNCTION_TYPES.map(f => (
+            <button
+              key={f.id}
+              className="sc-btn"
+              style={{
+                ...styles.legendChip,
+                background: filterFn === f.id ? f.color : f.bg,
+                color: filterFn === f.id ? '#fff' : f.color,
+                borderColor: f.color,
+              }}
+              onClick={() => setFilterFn(filterFn === f.id ? 'all' : f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Calendar */}
+        {loading ? (
+          <div style={styles.loadingBox}>Loading the season's chaos…</div>
+        ) : (
+          <div style={styles.calendarCard}>
+            <div style={styles.weekHeaderRow}>
+              {DAY_NAMES.map(d => <div key={d} style={styles.weekHeaderCell}>{d}</div>)}
+            </div>
+            <div style={styles.gridWrap}>
+              {monthGrid.map((day, idx) => {
+                if (day === null) return <div key={idx} style={styles.emptyCell} />;
+                const iso = toISO(viewYear, viewMonth, day);
+                const dayBookings = bookingsByDate[iso] || [];
+                const isConflict = conflictDates.has(iso);
+                const isToday = iso === toISO(today.getFullYear(), today.getMonth(), today.getDate());
+                return (
+                  <div
+                    key={idx}
+                    className="sc-cell"
+                    style={{
+                      ...styles.dayCell,
+                      background: isConflict ? '#FDECEA' : '#fff',
+                      border: isToday ? '2px solid #B8590F' : isConflict ? '1px solid #E8A79E' : '1px solid #EFE7D6',
+                    }}
+                    onClick={() => setDayModalDate(iso)}
+                  >
+                    <div style={styles.dayCellTop}>
+                      <span style={{ ...styles.dayNum, color: isToday ? '#B8590F' : '#2F2A1F' }}>{day}</span>
+                      {isConflict && <AlertTriangle size={13} color="#C0392B" />}
+                    </div>
+                    <div style={styles.chipsWrap}>
+                      {dayBookings.slice(0, 3).map(b => {
+                        const meta = fnMeta(b.functionType);
+                        return (
+                          <div key={b.id + iso} className="sc-chip" style={{ ...styles.chip, background: meta.bg, color: meta.color }}>
+                            {b.name.split(' ')[0]} · {meta.label}
+                          </div>
+                        );
+                      })}
+                      {dayBookings.length > 3 && (
+                        <div style={styles.moreChip}>+{dayBookings.length - 3} more</div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* All bookings list */}
+        <section style={styles.listSection}>
+          <h2 style={styles.listHeading}>
+            <Users size={18} color="#B8590F" /> Everyone's dates
+          </h2>
+          {bookings.length === 0 ? (
+            <div style={styles.emptyState}>
+              No one's booked anything yet. Be the first — tap "Book a date" above.
+            </div>
+          ) : (
+            <div style={styles.bookingList}>
+              {[...bookings]
+                .sort((a, b) => a.startDate.localeCompare(b.startDate))
+                .map(b => {
+                  const meta = fnMeta(b.functionType);
+                  const hasClash = dateRangeArray(b.startDate, b.endDate).some(d => conflictDates.has(d));
+                  return (
+                    <div key={b.id} style={{ ...styles.bookingRow, borderLeft: `4px solid ${meta.color}` }}>
+                      <div style={styles.bookingRowMain}>
+                        <div style={styles.bookingRowTitle}>
+                          <span style={{ fontWeight: 700 }}>{b.name}</span>
+                          <span style={{ ...styles.fnBadge, background: meta.bg, color: meta.color }}>{meta.label}</span>
+                          {hasClash && <span style={styles.clashBadge}><AlertTriangle size={11} /> overlap</span>}
+                        </div>
+                        <div style={styles.bookingRowMeta}>
+                          <Calendar size={13} /> {fmtRangePretty(b.startDate, b.endDate)}
+                          <span style={{ margin: '0 6px', opacity: 0.4 }}>•</span>
+                          <MapPin size={13} /> {b.venue}
+                        </div>
+                      </div>
+                      <button style={styles.deleteBtn} onClick={() => deleteBooking(b.id)} aria-label={`Remove ${b.name}'s booking`}>
+                        <X size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* Day detail modal */}
+      {dayModalDate && (
+        <Modal onClose={() => setDayModalDate(null)}>
+          <div style={styles.modalHeaderRow}>
+            <h3 style={styles.modalTitle}>{fmtDatePretty(dayModalDate)}</h3>
+            <button style={styles.modalClose} onClick={() => setDayModalDate(null)}><X size={18} /></button>
+          </div>
+          {(bookingsByDate[dayModalDate] || []).length === 0 ? (
+            <p style={styles.mutedText}>Nothing booked on this date yet.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+              {(bookingsByDate[dayModalDate] || []).map(b => {
+                const meta = fnMeta(b.functionType);
+                return (
+                  <div key={b.id} style={{ ...styles.bookingRow, borderLeft: `4px solid ${meta.color}` }}>
+                    <div style={styles.bookingRowMain}>
+                      <div style={styles.bookingRowTitle}>
+                        <span style={{ fontWeight: 700 }}>{b.name}</span>
+                        <span style={{ ...styles.fnBadge, background: meta.bg, color: meta.color }}>{meta.label}</span>
+                      </div>
+                      <div style={styles.bookingRowMeta}>
+                        <Calendar size={13} /> {fmtRangePretty(b.startDate, b.endDate)}
+                        <span style={{ margin: '0 6px', opacity: 0.4 }}>•</span>
+                        <MapPin size={13} /> {b.venue}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <button
+            className="sc-btn"
+            style={{ ...styles.primaryBtn, width: '100%', justifyContent: 'center' }}
+            onClick={() => { setDayModalDate(null); openFormForDate(dayModalDate); }}
+          >
+            <Plus size={16} /> Book this date
+          </button>
+        </Modal>
+      )}
+
+      {/* Booking form modal */}
+      {showForm && (
+        <Modal onClose={() => setShowForm(false)}>
+          <div style={styles.modalHeaderRow}>
+            <h3 style={styles.modalTitle}><Sparkles size={17} color="#B8590F" style={{ marginRight: 6, verticalAlign: -3 }} />Book your date(s)</h3>
+            <button style={styles.modalClose} onClick={() => setShowForm(false)}><X size={18} /></button>
+          </div>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <Field label="Your name">
+              <input style={styles.input} value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Rhea & Kabir" autoFocus />
+            </Field>
+            <Field label="Function">
+              <select style={styles.input} value={formFn} onChange={e => setFormFn(e.target.value)}>
+                {FUNCTION_TYPES.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+              </select>
+            </Field>
+            <Field label="City / Venue">
+              <input style={styles.input} value={formVenue} onChange={e => setFormVenue(e.target.value)} placeholder="e.g. Udaipur — Taj Lake Palace" />
+            </Field>
+            <div style={{ display: 'flex', gap: 12 }}>
+              <Field label="Start date" style={{ flex: 1 }}>
+                <input type="date" style={styles.input} value={formStart} onChange={e => setFormStart(e.target.value)} />
+              </Field>
+              <Field label="End date" style={{ flex: 1 }}>
+                <input type="date" style={styles.input} value={formEnd} onChange={e => setFormEnd(e.target.value)} />
+              </Field>
+            </div>
+            <p style={styles.hintText}>Single-day function? Just set the same start and end date.</p>
+            {formError && <div style={styles.formError}><AlertTriangle size={14} /> {formError}</div>}
+            <button type="submit" className="sc-btn" style={{ ...styles.primaryBtn, justifyContent: 'center', marginTop: 4 }}>
+              <Check size={16} /> Confirm booking
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {/* Conflict confirmation modal */}
+      {conflictWarning && pendingSubmission && (
+        <Modal onClose={() => { setConflictWarning(null); setPendingSubmission(null); }}>
+          <div style={styles.modalHeaderRow}>
+            <h3 style={{ ...styles.modalTitle, color: '#C0392B' }}><AlertTriangle size={17} style={{ marginRight: 6, verticalAlign: -3 }} />Heads up — dates overlap</h3>
+          </div>
+          <p style={styles.mutedText}>
+            {fmtRangePretty(pendingSubmission.startDate, pendingSubmission.endDate)} already has {conflictWarning.length} other booking{conflictWarning.length > 1 ? 's' : ''}:
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0 18px' }}>
+            {conflictWarning.map(b => {
+              const meta = fnMeta(b.functionType);
+              return (
+                <div key={b.id} style={{ ...styles.bookingRow, borderLeft: `4px solid ${meta.color}`, padding: '10px 12px' }}>
+                  <div style={styles.bookingRowTitle}>
+                    <span style={{ fontWeight: 700 }}>{b.name}</span>
+                    <span style={{ ...styles.fnBadge, background: meta.bg, color: meta.color }}>{meta.label}</span>
+                  </div>
+                  <div style={styles.bookingRowMeta}><MapPin size={13} /> {b.venue}</div>
+                </div>
+              );
+            })}
+          </div>
+          <p style={styles.hintText}>You can still book — it'll just show as a clash on the calendar so everyone can sort it out.</p>
+          <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+            <button className="sc-btn" style={styles.secondaryBtn} onClick={() => { setConflictWarning(null); setPendingSubmission(null); }}>
+              Let me change dates
+            </button>
+            <button className="sc-btn" style={{ ...styles.primaryBtn, flex: 1, justifyContent: 'center' }} onClick={() => finalizeBooking(pendingSubmission)}>
+              Book anyway
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div style={{ ...styles.toast, background: toast.kind === 'success' ? '#2F6B4F' : '#B8590F' }}>
+          {toast.msg}
+        </div>
+      )}
+
+      <footer style={styles.footer}>Made for one very busy wedding season 💛</footer>
+    </div>
+  );
+}
+
+// ---------- Small subcomponents ----------
+
+function Stat({ label, value, warn }) {
+  return (
+    <div style={styles.statBox}>
+      <div style={{ ...styles.statValue, color: warn && value > 0 ? '#C0392B' : '#2F2A1F' }}>{value}</div>
+      <div style={styles.statLabel}>{label}</div>
+    </div>
+  );
+}
+
+function Field({ label, children, style }) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, color: '#5C5343', ...style }}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function Modal({ children, onClose }) {
+  return (
+    <div style={styles.modalOverlay} onClick={onClose}>
+      <div style={styles.modalCard} onClick={e => e.stopPropagation()}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Styles ----------
+
+const styles = {
+  page: {
+    minHeight: '100vh',
+    background: '#FBF7EE',
+    fontFamily: "'Poppins', 'Segoe UI', system-ui, sans-serif",
+    color: '#2F2A1F',
+    paddingBottom: 40,
+  },
+  header: {
+    background: 'linear-gradient(135deg, #2F2A1F 0%, #4A3F2A 100%)',
+    color: '#FBF7EE',
+    padding: '28px 20px 20px',
+  },
+  headerInner: { maxWidth: 900, margin: '0 auto' },
+  headerTitleRow: { display: 'flex', alignItems: 'center', gap: 10 },
+  h1: { fontFamily: "'Georgia', serif", fontSize: 26, margin: 0, letterSpacing: 0.2 },
+  headerSub: { margin: '6px 0 0', fontSize: 13.5, opacity: 0.75 },
+  statRow: { maxWidth: 900, margin: '18px auto 0', display: 'flex', gap: 10 },
+  statBox: { background: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: '10px 16px', flex: 1, textAlign: 'center' },
+  statValue: { fontSize: 22, fontWeight: 700, color: '#FBF7EE' },
+  statLabel: { fontSize: 11, opacity: 0.7, marginTop: 2, textTransform: 'uppercase', letterSpacing: 0.5 },
+  storageWarnBanner: {
+    background: '#FDECEA', color: '#C0392B', fontSize: 13, padding: '8px 20px',
+    display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center',
+  },
+  main: { maxWidth: 900, margin: '0 auto', padding: '20px 20px 0' },
+  controlsRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 },
+  monthNav: { display: 'flex', alignItems: 'center', gap: 8 },
+  iconBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
+  monthLabel: { fontSize: 17, fontWeight: 700, minWidth: 150, textAlign: 'center', fontFamily: "'Georgia', serif" },
+  todayBtn: { background: '#fff', border: '1px solid #EFE7D6', borderRadius: 8, padding: '7px 12px', fontSize: 12.5, cursor: 'pointer', color: '#5C5343' },
+  primaryBtn: { display: 'flex', alignItems: 'center', gap: 6, background: '#B8590F', color: '#fff', border: 'none', borderRadius: 9, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 8px rgba(184,89,15,0.25)' },
+  secondaryBtn: { background: '#fff', color: '#5C5343', border: '1px solid #DDD3BC', borderRadius: 9, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
+  legendRow: { display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 18 },
+  legendChip: { border: '1.5px solid', borderRadius: 20, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' },
+  loadingBox: { textAlign: 'center', padding: 60, color: '#8A8069', fontSize: 14 },
+  calendarCard: { background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 2px 16px rgba(47,42,31,0.06)', border: '1px solid #F0E9D8' },
+  weekHeaderRow: { display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', marginBottom: 6 },
+  weekHeaderCell: { textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#B0A588', textTransform: 'uppercase', letterSpacing: 0.5, padding: '4px 0' },
+  gridWrap: { display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 5 },
+  emptyCell: { minHeight: 76 },
+  dayCell: { minHeight: 76, borderRadius: 9, padding: '6px 6px', display: 'flex', flexDirection: 'column', gap: 3, transition: 'background 0.12s ease' },
+  dayCellTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+  dayNum: { fontSize: 12.5, fontWeight: 700 },
+  chipsWrap: { display: 'flex', flexDirection: 'column', gap: 2 },
+  chip: { fontSize: 9.5, fontWeight: 600, borderRadius: 4, padding: '2px 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  moreChip: { fontSize: 9, color: '#8A8069', fontWeight: 600, paddingLeft: 4 },
+  listSection: { marginTop: 30 },
+  listHeading: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 17, fontFamily: "'Georgia', serif", marginBottom: 12 },
+  emptyState: { background: '#fff', border: '1px dashed #DDD3BC', borderRadius: 12, padding: 30, textAlign: 'center', color: '#8A8069', fontSize: 13.5 },
+  bookingList: { display: 'flex', flexDirection: 'column', gap: 8 },
+  bookingRow: { background: '#fff', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 1px 4px rgba(47,42,31,0.05)' },
+  bookingRowMain: { display: 'flex', flexDirection: 'column', gap: 4 },
+  bookingRowTitle: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  bookingRowMeta: { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12.5, color: '#8A8069' },
+  fnBadge: { fontSize: 10.5, fontWeight: 700, borderRadius: 5, padding: '2px 7px' },
+  clashBadge: { fontSize: 10, fontWeight: 700, color: '#C0392B', background: '#FDECEA', borderRadius: 5, padding: '2px 7px', display: 'flex', alignItems: 'center', gap: 3 },
+  deleteBtn: { background: 'transparent', border: 'none', color: '#B0A588', cursor: 'pointer', padding: 6, borderRadius: 6 },
+  modalOverlay: { position: 'fixed', inset: 0, background: 'rgba(47,42,31,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16, animation: 'floatIn 0.15s ease' },
+  modalCard: { background: '#FBF7EE', borderRadius: 16, padding: 22, maxWidth: 440, width: '100%', maxHeight: '85vh', overflowY: 'auto', animation: 'popIn 0.18s ease', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' },
+  modalHeaderRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  modalTitle: { fontFamily: "'Georgia', serif", fontSize: 18, margin: 0 },
+  modalClose: { background: 'transparent', border: 'none', cursor: 'pointer', color: '#8A8069' },
+  mutedText: { fontSize: 13.5, color: '#5C5343', lineHeight: 1.5 },
+  hintText: { fontSize: 12, color: '#8A8069', margin: 0 },
+  input: { border: '1px solid #DDD3BC', borderRadius: 8, padding: '9px 11px', fontSize: 14, background: '#fff', color: '#2F2A1F', outline: 'none' },
+  formError: { display: 'flex', alignItems: 'center', gap: 6, color: '#C0392B', fontSize: 12.5, background: '#FDECEA', borderRadius: 8, padding: '8px 10px' },
+  toast: { position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', color: '#fff', padding: '11px 20px', borderRadius: 10, fontSize: 13.5, fontWeight: 600, boxShadow: '0 6px 20px rgba(0,0,0,0.2)', zIndex: 1100, maxWidth: '90%', textAlign: 'center' },
+  footer: { textAlign: 'center', fontSize: 12, color: '#B0A588', marginTop: 30 },
+};
